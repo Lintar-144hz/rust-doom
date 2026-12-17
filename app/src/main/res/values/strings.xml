@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DOOM Port</string>
+    <string name="app_subtitle">Native Engine &amp; WAD Runner</string>
+    <string name="btn_new_game">New Game</string>
+    <string name="btn_continue">Resume Mission</string>
+    <string name="btn_load_game">Load Game</string>
+    <string name="btn_select_wad">WAD Manager</string>
+    <string name="btn_graphics_settings">Graphics</string>
+    <string name="btn_audio_settings">Audio</string>
+    <string name="btn_touch_controls">Controls</string>
+    <string name="btn_license_about">GPLv2 &amp; About</string>
+    <string name="title_difficulty">Select Difficulty</string>
+    <string name="title_episode_map">Select Map</string>
+    <string name="title_pause">Mission Paused</string>
+    <string name="btn_resume">Resume</string>
+    <string name="btn_save_game">Save Game</string>
+    <string name="btn_quit_menu">Quit to Menu</string>
+    <string name="gpl_notice">Based on the id Software DOOM engine architecture (GNU General Public License v2.0). No copyrighted commercial WAD assets are bundled; select your own legally obtained IWAD/PWAD or play the built-in Freedoom-compatible demo IWAD.</string>
+</resources>

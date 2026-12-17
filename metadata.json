@@ -1,0 +1,8 @@
+{
+  "name": "DOOM Port",
+  "description": "Native Android port of the classic id Software DOOM engine with WAD support, OpenGL ES 3.0 rendering, customizable landscape touch controls, audio mixer, and save/load.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
