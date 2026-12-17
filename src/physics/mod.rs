@@ -1,7 +1,7 @@
 //! Collision detection, step height checks, and ray/segment intersection.
 
 use crate::engine::Fixed;
-use crate::world::{LevelMap, LineDef};
+use crate::world::LevelMap;
 
 pub const MAX_STEP_HEIGHT: Fixed = Fixed(24 << 16);
 
