@@ -24,73 +24,117 @@ jobs:
         with:
           targets: aarch64-linux-android
 
-      - name: Install cargo-ndk
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Configure Android SDK 36 & NDK
         run: |
+          set -euo pipefail
+
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "Android SDK directory not found at $SDK_ROOT"
+            exit 1
+          fi
+
+          SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
           if [ -z "$SDKMANAGER" ]; then
             echo "sdkmanager not found under $SDK_ROOT"
             exit 1
           fi
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
-          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
-          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
-            NDK_DIR="$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          RUN_SDKM=("$SDKMANAGER" "--sdk_root=$SDK_ROOT")
+          if [ ! -w "$SDK_ROOT" ]; then
+            if [ -n "${JAVA_HOME:-}" ]; then
+              RUN_SDKM=(sudo env "JAVA_HOME=$JAVA_HOME" "PATH=$JAVA_HOME/bin:$PATH" "$SDKMANAGER" "--sdk_root=$SDK_ROOT")
+            else
+              RUN_SDKM=(sudo "$SDKMANAGER" "--sdk_root=$SDK_ROOT")
+            fi
           fi
-          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
-            "$SDKMANAGER" "ndk;27.2.12479018"
-            NDK_DIR="$SDK_ROOT/ndk/27.2.12479018"
+
+          yes | "${RUN_SDKM[@]}" --licenses > /dev/null 2>&1 || true
+          "${RUN_SDKM[@]}" "platforms;android-36" "build-tools;36.0.0"
+
+          find_valid_ndk() {
+            local candidate
+            for candidate in "$@"; do
+              if [ -n "$candidate" ] && [ -x "$candidate/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" ]; then
+                echo "$candidate"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          NDK_DIR=""
+          if NDK_DIR="$(find_valid_ndk "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_NDK_ROOT:-}")"; then
+            echo "Using pre-installed NDK from env: $NDK_DIR"
+          else
+            mapfile -t NDK_CANDIDATES < <(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V -r || true)
+            if [ ${#NDK_CANDIDATES[@]} -gt 0 ] && NDK_DIR="$(find_valid_ndk "${NDK_CANDIDATES[@]}")"; then
+              echo "Using pre-installed NDK from SDK: $NDK_DIR"
+            else
+              echo "Installing NDK 27.2.12479018..."
+              "${RUN_SDKM[@]}" "ndk;27.2.12479018"
+              NDK_DIR="$(find_valid_ndk "$SDK_ROOT/ndk/27.2.12479018")"
+            fi
           fi
+
+          LLVM_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
-          echo "Using NDK at: $NDK_DIR"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$LLVM_BIN/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+          echo "CC_aarch64_linux_android=$LLVM_BIN/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$LLVM_BIN/llvm-ar" >> "$GITHUB_ENV"
+          echo "SDK_ROOT=$SDK_ROOT"
+          echo "NDK_DIR=$NDK_DIR"
+          ls -la "$LLVM_BIN/aarch64-linux-android26-clang"
 
       - name: Run Rust unit tests
         run: |
+          set -euo pipefail
           rustc --version
           cargo --version
           cargo test
 
       - name: Build Rust engine for arm64-v8a
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
-          cargo ndk --version
+          set -euo pipefail
+          cargo build --release --target aarch64-linux-android
           mkdir -p app/src/main/jniLibs/arm64-v8a
-          cargo ndk -t arm64-v8a -p 26 -o app/src/main/jniLibs build --release
-          ls -lh app/src/main/jniLibs/arm64-v8a/
+          cp target/aarch64-linux-android/release/libdoom_rust.so app/src/main/jniLibs/arm64-v8a/libdoom_rust.so
+          ls -lh app/src/main/jniLibs/arm64-v8a/libdoom_rust.so
+          file app/src/main/jniLibs/arm64-v8a/libdoom_rust.so
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+          validate-wrappers: false
 
       - name: Ensure debug keystore exists
         run: |
+          set -euo pipefail
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
             else
-              keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+              keytool -genkeypair -v -keystore debug.keystore \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
 
       - name: Run Android unit tests & build Debug APK
         run: |
+          set -euo pipefail
           gradle --version
-          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
 
       - name: Validate APK output
         run: |
+          set -euo pipefail
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           test -f "$APK_PATH"
           unzip -l "$APK_PATH" | grep "lib/arm64-v8a/libdoom_rust.so"
@@ -98,6 +142,7 @@ jobs:
             echo "Unexpected C/C++ source files in APK"
             exit 1
           fi
+          echo "APK validation passed: $APK_PATH"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
